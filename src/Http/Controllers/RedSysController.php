@@ -44,17 +44,70 @@ class RedSysController extends Controller
         return response($html)->header('Content-Type', 'text/html');
     }
 
+    /**
+     * Verify a RedSys notification and return its decoded parameters, or null.
+     *
+     * Three checks, and all three are load-bearing — a `hash_equals` on its own does
+     * NOT make this safe:
+     *
+     * 1. **Empty shop key rejected.** `config('redsys.clave_sha256')` defaults to `''`.
+     *    With no key configured, the whole derivation below is reproducible by anyone,
+     *    and the routes are registered unconditionally whether or not RedSys is set up.
+     *
+     * 2. **Empty order number rejected, before any signature is computed.** RedSys
+     *    diversifies the shop key per transaction as `encrypt_3DES($orderNumber, $key)`.
+     *    That helper computes `$l = ceil(strlen($message) / 8) * 8` and returns
+     *    `substr($ciphertext, 0, $l)` — so for an empty order number it returns the
+     *    **empty string regardless of the key**, and the HMAC below is then keyed on
+     *    `''`. `getOrderNotif()` falls back to `DS_ORDER` when `Ds_Order` is falsy, and
+     *    both keys come from the attacker-supplied blob, so an attacker can force that
+     *    empty-key path and forge a valid signature with no credentials at all. Verified
+     *    against this exact class: a signature computed with a random 24-byte secret and
+     *    one computed with `''` are byte-identical once the order number is empty.
+     *
+     * 3. **Timing-safe comparison.** `!=` also type-juggles, which is its own hazard.
+     */
+    private function verifiedTransactionData(Request $request): ?\stdClass
+    {
+        $key = (string) config('redsys.clave_sha256');
+        $parameters = (string) $request->input('Ds_MerchantParameters', '');
+        $presented = (string) $request->input('Ds_Signature', '');
+
+        if ($key === '' || $parameters === '' || $presented === '') {
+            return null;
+        }
+
+        $transactionData = json_decode((string) $this->redsys->decodeMerchantParameters($parameters));
+
+        if (!$transactionData instanceof \stdClass) {
+            return null;
+        }
+
+        // Both spellings, because getOrderNotif() accepts either.
+        $orderNumber = (string) ($transactionData->Ds_Order ?? $transactionData->DS_ORDER ?? '');
+
+        if ($orderNumber === '') {
+            return null;
+        }
+
+        $expected = (string) $this->redsys->createMerchantSignatureNotif($key, $parameters);
+
+        if (!hash_equals($expected, $presented)) {
+            return null;
+        }
+
+        return $transactionData;
+    }
+
     public function ok(Request $request)
     {
-        $signature = $this->redsys->createMerchantSignatureNotif(config('redsys.clave_sha256'), $request->Ds_MerchantParameters);
+        $transactionData = $this->verifiedTransactionData($request);
 
-        if ($signature != $request->Ds_Signature) {
+        if ($transactionData === null) {
             alert()->error('Transaction Error');
 
             return redirect()->route('front.page.welcome');
         }
-
-        $transactionData = json_decode($this->redsys->decodeMerchantParameters($request->Ds_MerchantParameters));
 
         $order = Order::where('payment_gateway_order_id', $transactionData->Ds_Order)->first();
 
@@ -97,15 +150,11 @@ class RedSysController extends Controller
 
     public function ko(Request $request)
     {
-        $signature = $this->redsys->createMerchantSignatureNotif(config('redsys.clave_sha256'), $request->Ds_MerchantParameters);
+        $transactionData = $this->verifiedTransactionData($request);
 
-        if ($signature != $request->Ds_Signature) {
+        if ($transactionData === null) {
             return redirect()->route('front.checkout.payment.failed');
         }
-
-        $transactionData = json_decode($this->redsys->decodeMerchantParameters($request->Ds_MerchantParameters));
-
-        //        ray($transactionData);
 
         // Looked the order up by a `payment_id` column that nothing in the application
         // ever populates, so this always missed and the reservation-release below was
@@ -120,7 +169,11 @@ class RedSysController extends Controller
         $data = $order->data;
         $data['transactionData'] = $transactionData;
 
-        $order->paid = false;
+        // Deliberately does NOT touch `paid`. It used to set it back to false, which
+        // reset MarkOrderAsPaid's idempotency guard: a settled order could be knocked
+        // back to unpaid by a cancellation notice and then re-confirmed, firing the
+        // payment-received emails again on every cycle. A cancellation must never
+        // un-settle an order that already went through.
         $order->data = $data;
         $order->payment_gateway_name = 'RedSys';
         $order->payment_gateway_order_id = $transactionData->Ds_Order;
