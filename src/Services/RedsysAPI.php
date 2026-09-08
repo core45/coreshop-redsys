@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 /**
  * NOTA SOBRE LA LICENCIA DE USO DEL SOFTWARE
  *
@@ -51,7 +53,7 @@ class RedsysAPI
     public function encrypt_3DES($message, $key)
     {
         // Se cifra
-        $l = ceil(strlen($message) / 8) * 8;
+        $l = (int) (ceil(strlen($message) / 8) * 8);
 
         return substr(openssl_encrypt($message.str_repeat("\0", $l - strlen($message)), 'des-ede3-cbc', $key, OPENSSL_RAW_DATA, "\0\0\0\0\0\0\0\0"), 0, $l);
 
