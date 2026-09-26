@@ -104,7 +104,7 @@ class RedSysController extends Controller
         $transactionData = $this->verifiedTransactionData($request);
 
         if ($transactionData === null) {
-            alert()->error('Transaction Error');
+            alert()->error(__('Transaction Error'));
 
             return redirect()->route('front.page.welcome');
         }
