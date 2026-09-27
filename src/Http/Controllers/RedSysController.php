@@ -7,6 +7,7 @@ namespace Core45\RedSys\Http\Controllers;
 use App\Models\Order;
 use Core45\Payments\Actions\MarkOrderAsPaid;
 use Core45\Payments\Events\PaymentFailed;
+use Core45\Payments\Support\OrderReturnReference;
 use Core45\RedSys\Services\RedsysAPI;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -133,7 +134,7 @@ class RedSysController extends Controller
 
             event(new PaymentFailed($order, 'RedSys', (string) $transactionData->Ds_Response));
 
-            return redirect()->route('front.checkout.payment.failed');
+            return redirect(OrderReturnReference::localizedRoute('front.checkout.payment.failed', $order));
         }
 
         app(MarkOrderAsPaid::class)->handle($order, 'RedSys', [
@@ -145,7 +146,7 @@ class RedSysController extends Controller
 
         alert()->success(__('Transaction successful'))->persistent('OK');
 
-        return redirect()->route('front.checkout.payment.success');
+        return redirect(OrderReturnReference::localizedRoute('front.checkout.payment.success', $order));
     }
 
     public function ko(Request $request)
@@ -183,7 +184,7 @@ class RedSysController extends Controller
 
         event(new PaymentFailed($order, 'RedSys', (string) $transactionData->Ds_Response));
 
-        return redirect()->route('front.checkout.payment.failed');
+        return redirect(OrderReturnReference::localizedRoute('front.checkout.payment.failed', $order));
     }
 
     public function notification(Request $request)
