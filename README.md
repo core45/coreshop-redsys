@@ -106,8 +106,8 @@ signature with `RedsysAPI::createMerchantSignatureNotif()` and compares it with
    keeps the signed form in the session and redirects to `redsys.redirect`.
 2. `redsys.redirect` auto-submits the form to `REDSYS_PATH`.
 3. RedSys sends the customer back to `/redsys/ok` or `/redsys/ko` with
-   `Ds_MerchantParameters` and `Ds_Signature`. `/redsys/ok` with `Ds_Response` `0000`
-   marks the order paid via `MarkOrderAsPaid` (gateway name `RedSys`); any other response
+   `Ds_MerchantParameters` and `Ds_Signature`. `/redsys/ok` with `Ds_Response` equal to `0000`
+   (a loose `==` comparison, as in the controller) marks the order paid via `MarkOrderAsPaid` (gateway name `RedSys`); any other response
    code, or `/redsys/ko`, stores the transaction data on the order and dispatches
    `PaymentFailed`, which releases the stock reservation. A failed or cancelled callback
    never un-pays an order that was already paid.
@@ -140,7 +140,8 @@ The order is looked up by `payment_gateway_order_id` equal to `Ds_Order`.
 
 ## Privacy
 
-Only the amount, currency, order number, merchant code and terminal are sent to RedSys.
+Sent to RedSys: the amount, currency, order number, merchant code, terminal, transaction type,
+consumer language and the notification, OK and KO URLs.
 The package sends no customer name, email or address. The secret key is never logged.
 
 ## Vendored code
