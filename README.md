@@ -82,7 +82,7 @@ acquiring bank / in the current panel.
 has no body (`src/Http/Controllers/RedSysController.php`). Confirmation therefore
 depends entirely on the customer's browser returning to `/redsys/ok`: RedSys posts the
 signed transaction data there, `verifiedTransactionData()` checks it, and
-`Ds_Response === '0000'` calls `MarkOrderAsPaid`. An abandoned tab after a successful
+`Ds_Response == '0000'` calls `MarkOrderAsPaid`. An abandoned tab after a successful
 card charge leaves the order unconfirmed. Do not register the notification URL in the
 RedSys panel believing it confirms orders — confirm with your acquiring bank / in the
 current panel whether a working server-to-server callback is expected, and if so, wire
@@ -97,6 +97,51 @@ degenerates to the empty string for an empty order number, which would otherwise
 attacker forge a valid signature with no credentials), then recomputes the expected
 signature with `RedsysAPI::createMerchantSignatureNotif()` and compares it with
 `hash_equals()`. See the method's docblock for the full reasoning.
+
+## Payment flow
+
+1. `RedSysPaymentMethod::processPayment()` signs the request (amount `$order->total` in
+   minor units, currency `$order->currency_iso4217_code`, falling back to 978/EUR,
+   transaction type `0`, consumer language `2`, terminal and merchant code from config),
+   keeps the signed form in the session and redirects to `redsys.redirect`.
+2. `redsys.redirect` auto-submits the form to `REDSYS_PATH`.
+3. RedSys sends the customer back to `/redsys/ok` or `/redsys/ko` with
+   `Ds_MerchantParameters` and `Ds_Signature`. `/redsys/ok` with `Ds_Response` `0000`
+   marks the order paid via `MarkOrderAsPaid` (gateway name `RedSys`); any other response
+   code, or `/redsys/ko`, stores the transaction data on the order and dispatches
+   `PaymentFailed`, which releases the stock reservation. A failed or cancelled callback
+   never un-pays an order that was already paid.
+4. A failed signature check redirects to the checkout failure route (`ko`) or the
+   welcome page with an error alert (`ok`).
+
+The order is looked up by `payment_gateway_order_id` equal to `Ds_Order`.
+
+## Host duties
+
+- `core45/coreshop-payments-core` and its Order model, with `payment_gateway_order_id`
+  already set when `processPayment()` runs. RedSys restricts the order number format (confirm
+  the current rule with your acquiring bank) and the package sends the stored value
+  unchanged, so the host must generate a valid one.
+- Checkout routes `front.page.welcome`, `front.checkout.payment.failed` and
+  `front.checkout.payment.success`.
+- A `web`-group session driver that survives the redirect (see Routes).
+- Using the registry's `active` flag, not the routes, to enable or disable the gateway.
+
+## Troubleshooting
+
+- **Blank form or nothing submitted at `/redsys-redirect`.** The session was lost between
+  `processPayment()` and the redirect (missing `web` group, cookie problem, redirect taking
+  a different domain).
+- **`Transaction Error` alert after paying.** The returned signature did not verify:
+  wrong `REDSYS_SECRET_KEY` for the endpoint in `REDSYS_PATH`, or an empty key or order
+  number.
+- **Gateway rejects the request.** Check `REDSYS_MERCHANT_CODE`, `REDSYS_TERMINAL`,
+  that the amount is in minor units and the order number meets RedSys' format.
+
+## Privacy
+
+Only the amount, currency, order number, merchant code and terminal are sent to RedSys.
+The package sends no customer name, email or address. The secret key is never logged.
 
 ## Vendored code
 
